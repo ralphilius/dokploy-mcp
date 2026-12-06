@@ -22,6 +22,7 @@ const MCP_PATH = "/mcp";
 const AUTH_REALM = "dokploy-mcp";
 const MAX_BEARER_TOKEN_LENGTH = 8192;
 const MAX_CREDENTIAL_HEADER_LENGTH = 8192;
+const MAX_ACCESS_JWT_LENGTH = 8192;
 
 export const DOKPLOY_API_KEY_HEADER = "X-Dokploy-Api-Key";
 export const CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id";
@@ -96,6 +97,9 @@ async function verifyAccess(request: Request, env: Env): Promise<Response | unde
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!token) {
     return jsonrpcError(403, -32001, "Forbidden: missing Cloudflare Access token");
+  }
+  if (token.length > MAX_ACCESS_JWT_LENGTH) {
+    return jsonrpcError(403, -32001, "Forbidden: invalid Cloudflare Access token");
   }
   try {
     await verifyAccessJwt(token, { teamDomain, audience });

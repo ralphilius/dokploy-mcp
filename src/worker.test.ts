@@ -253,7 +253,7 @@ describe("worker Cloudflare Access JWT check", () => {
     const { key, env } = await accessSetup("invalid.cloudflareaccess.com");
     const wrongAud = await key.sign({ aud: ["someone-else"] });
 
-    for (const token of ["garbage", wrongAud]) {
+    for (const token of ["garbage", wrongAud, `${wrongAud}${"a".repeat(9000)}`]) {
       const response = await worker.fetch(
         mcpRequest(listToolsBody, { ...authHeaders, "Cf-Access-Jwt-Assertion": token }),
         env,

@@ -1,6 +1,7 @@
 export interface TestAccessKey {
   publicJwk: JsonWebKey & { kid: string };
   sign(claims: Record<string, unknown>): Promise<string>;
+  signRaw(payloadJson: string): Promise<string>;
 }
 
 function base64Url(bytes: Uint8Array | string): string {
@@ -29,11 +30,12 @@ export async function createAccessKey(kid: string): Promise<TestAccessKey> {
 
   return {
     publicJwk,
-    async sign(claims) {
+    sign(claims) {
+      return this.signRaw(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 300, ...claims }));
+    },
+    async signRaw(payloadJson) {
       const header = base64Url(JSON.stringify({ alg: "RS256", kid, typ: "JWT" }));
-      const payload = base64Url(
-        JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 300, ...claims }),
-      );
+      const payload = base64Url(payloadJson);
       const signature = await crypto.subtle.sign(
         "RSASSA-PKCS1-v1_5",
         pair.privateKey,

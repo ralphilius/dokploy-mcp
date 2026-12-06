@@ -48,6 +48,7 @@ describe("verifyAccessJwt", () => {
     ["a wrong audience", { aud: ["other-aud"] }],
     ["an expired token", { exp: Math.floor(Date.now() / 1000) - 120 }],
     ["a token without exp", { exp: undefined }],
+    ["a token that is not valid yet", { nbf: Math.floor(Date.now() / 1000) + 600 }],
     ["a token from another issuer", { iss: "https://evil.cloudflareaccess.com" }],
   ])("rejects %s", async (_label, claims) => {
     const teamDomain = nextTeam();
@@ -56,6 +57,16 @@ describe("verifyAccessJwt", () => {
 
     await expect(verifyAccessJwt(token, { teamDomain, audience: AUD })).rejects.toBeInstanceOf(
       AccessJwtError,
+    );
+  });
+
+  it("rejects a signed token whose exp overflows to Infinity", async () => {
+    const teamDomain = nextTeam();
+    stubCerts(key);
+    const token = await key.signRaw('{"aud":["' + AUD + '"],"exp":1e309}');
+
+    await expect(verifyAccessJwt(token, { teamDomain, audience: AUD })).rejects.toThrow(
+      "Token expired",
     );
   });
 

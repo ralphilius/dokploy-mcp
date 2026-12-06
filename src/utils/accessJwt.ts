@@ -1,6 +1,7 @@
 const KEY_CACHE_TTL_MS = 60 * 60 * 1000;
 const KEY_REFRESH_MIN_INTERVAL_MS = 60 * 1000;
 const CLOCK_SKEW_SECONDS = 60;
+const CERTS_FETCH_TIMEOUT_MS = 10_000;
 
 export interface AccessJwtSettings {
   teamDomain: string;
@@ -65,6 +66,7 @@ function decodeJson(segment: string): Record<string, unknown> {
 async function fetchKeys(teamDomain: string): Promise<CachedKeys> {
   const response = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`, {
     redirect: "manual",
+    signal: AbortSignal.timeout(CERTS_FETCH_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new AccessJwtError(`Could not fetch Access signing keys (${response.status})`);
@@ -138,10 +140,17 @@ export async function verifyAccessJwt(
   if (!audiences.includes(settings.audience)) {
     throw new AccessJwtError("Audience mismatch");
   }
-  if (typeof claims.exp !== "number" || claims.exp + CLOCK_SKEW_SECONDS <= nowSeconds) {
+  if (
+    typeof claims.exp !== "number" ||
+    !Number.isFinite(claims.exp) ||
+    claims.exp + CLOCK_SKEW_SECONDS <= nowSeconds
+  ) {
     throw new AccessJwtError("Token expired");
   }
-  if (typeof claims.nbf === "number" && claims.nbf - CLOCK_SKEW_SECONDS > nowSeconds) {
+  if (
+    claims.nbf !== undefined &&
+    !(Number.isFinite(claims.nbf) && claims.nbf - CLOCK_SKEW_SECONDS <= nowSeconds)
+  ) {
     throw new AccessJwtError("Token not yet valid");
   }
   if (claims.iss !== undefined && claims.iss !== `https://${teamDomain}`) {
