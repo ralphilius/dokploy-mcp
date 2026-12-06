@@ -72,6 +72,11 @@ function readString(env: ConfigEnv, name: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function parsePositiveInteger(value: string | undefined, fallback: number): number {
+  const parsed = parseInt(value ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 export function loadConfig(env: ConfigEnv): Config {
   const dokployUrl = readString(env, "DOKPLOY_URL");
   const authToken = readString(env, "DOKPLOY_API_KEY");
@@ -95,7 +100,7 @@ export function loadConfig(env: ConfigEnv): Config {
     dokployUrl,
     authToken,
     customHeaders: parseCustomHeaders(readString(env, "DOKPLOY_CUSTOM_HEADERS")),
-    timeout: parseInt(readString(env, "DOKPLOY_TIMEOUT") || "30000", 10),
+    timeout: parsePositiveInteger(readString(env, "DOKPLOY_TIMEOUT"), 30000),
     retryAttempts: parseInt(readString(env, "DOKPLOY_RETRY_ATTEMPTS") || "3", 10),
     retryDelay: parseInt(readString(env, "DOKPLOY_RETRY_DELAY") || "1000", 10),
     redactEnv,

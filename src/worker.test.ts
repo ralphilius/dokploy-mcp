@@ -83,6 +83,17 @@ describe("worker auth", () => {
     }
   });
 
+  it("rejects oversized bearer tokens before hashing them", async () => {
+    const digestSpy = vi.spyOn(crypto.subtle, "digest");
+    const response = await worker.fetch(
+      mcpRequest(listToolsBody, { Authorization: `Bearer ${"x".repeat(8193)}` }),
+      baseEnv,
+    );
+
+    expect(response.status).toBe(401);
+    expect(digestSpy).not.toHaveBeenCalled();
+  });
+
   it("fails closed when MCP_AUTH_TOKEN is unset or empty", async () => {
     for (const token of [undefined, ""]) {
       const env: Env = { ...baseEnv, MCP_AUTH_TOKEN: token };
@@ -153,6 +164,18 @@ describe("worker MCP handler", () => {
     const expected = generatedTools.filter((tool) => tool.tag === "project").map((t) => t.name);
     expect(tools.map((tool) => tool.name).sort()).toEqual([...expected].sort());
     expect(tools[0]?.inputSchema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
+  });
+
+  it("calls no-argument tools when arguments are omitted", async () => {
+    dokployFetch.mockResolvedValue(Response.json([]));
+    const client = await connectClient(baseEnv);
+
+    const result = await client.callTool({ name: "project-all" });
+    await client.close();
+
+    expect(dokployFetch).toHaveBeenCalledTimes(1);
+    expect(dokployFetch.mock.calls[0]![0]).toBe("https://dokploy.example.com/api/project.all");
+    expect(result.isError).toBeFalsy();
   });
 
   it("calls a tool against Dokploy with the API key and redacts secrets", async () => {

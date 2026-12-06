@@ -12,6 +12,7 @@ export interface Env {
 
 const MCP_PATH = "/mcp";
 const AUTH_REALM = "dokploy-mcp";
+const MAX_BEARER_TOKEN_LENGTH = 8192;
 
 const logger = createLogger("MCP-Worker");
 const encoder = new TextEncoder();
@@ -44,8 +45,11 @@ export async function timingSafeEqualStrings(a: string, b: string): Promise<bool
 
 function readBearerToken(request: Request): string | undefined {
   const header = request.headers.get("Authorization");
-  const match = header?.match(/^Bearer[ \t]+(\S+)[ \t]*$/i);
-  return match?.[1];
+  if (header === null || header.length > MAX_BEARER_TOKEN_LENGTH + 16) {
+    return undefined;
+  }
+  const token = header.match(/^Bearer[ \t]+(\S+)[ \t]*$/i)?.[1];
+  return token !== undefined && token.length <= MAX_BEARER_TOKEN_LENGTH ? token : undefined;
 }
 
 async function authenticate(request: Request, env: Env): Promise<Response | undefined> {

@@ -44,6 +44,29 @@ function isToolPreset(value: string): value is ToolPreset {
   return Object.hasOwn(TOOL_PRESETS, value);
 }
 
+const enabledToolsCache = new Map<string, ToolDefinition[]>();
+
+function filterEnabledTools(
+  selectedTags: Set<string>,
+  disabledTags: Set<string>,
+): ToolDefinition[] {
+  const cacheKey = JSON.stringify([[...selectedTags].sort(), [...disabledTags].sort()]);
+  const cached = enabledToolsCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  let filtered =
+    selectedTags.size > 0
+      ? generatedTools.filter((tool) => selectedTags.has(tool.tag.toLowerCase()))
+      : generatedTools;
+
+  if (disabledTags.size > 0) {
+    filtered = filtered.filter((tool) => !disabledTags.has(tool.tag.toLowerCase()));
+  }
+
+  enabledToolsCache.set(cacheKey, filtered);
+  return filtered;
+}
+
 function getEnabledTools(toolset: ToolsetConfig) {
   const enabledTags = toolset.enabledTags;
   const disabledTags = parseTagList(toolset.disabledTags);
@@ -64,14 +87,7 @@ function getEnabledTools(toolset: ToolsetConfig) {
     selectedTags = parseTagList(TOOL_PRESETS[preset] ?? undefined);
   }
 
-  let filtered =
-    selectedTags.size > 0
-      ? generatedTools.filter((tool) => selectedTags.has(tool.tag.toLowerCase()))
-      : generatedTools;
-
-  if (disabledTags.size > 0) {
-    filtered = filtered.filter((tool) => !disabledTags.has(tool.tag.toLowerCase()));
-  }
+  const filtered = filterEnabledTools(selectedTags, disabledTags);
 
   const context = {
     total: generatedTools.length,
@@ -201,7 +217,7 @@ export function createServer(config: Config, apiClient: ApiClient = createApiCli
       if (!tool) {
         throw new McpError(ErrorCode.InvalidParams, `Tool ${name} not found`);
       }
-      const parsed = await tool.schema.safeParseAsync(request.params.arguments);
+      const parsed = await tool.schema.safeParseAsync(request.params.arguments ?? {});
       if (!parsed.success) {
         throw new McpError(
           ErrorCode.InvalidParams,

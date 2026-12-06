@@ -110,7 +110,7 @@ export function createApiClient(config: Config, fetchImpl?: FetchLike): ApiClien
 
   return {
     get: (path, options) => request("GET", path, options?.params, undefined),
-    post: (path, body) => request("POST", path, undefined, body ?? {}),
+    post: (path, body) => request("POST", path, undefined, body ?? undefined),
   };
 }
 

@@ -55,6 +55,17 @@ describe("createApiClient", () => {
     expect(init.body).toBe(JSON.stringify({ name: "demo" }));
   });
 
+  it("omits the POST body when body is omitted or null", async () => {
+    const fetchImpl = mockFetch(() => new Response("", { status: 200 }));
+    const client = createApiClient(config, fetchImpl);
+
+    await client.post("/project.create");
+    await client.post("/project.create", null);
+
+    expect(fetchImpl.mock.calls[0]![1].body).toBeUndefined();
+    expect(fetchImpl.mock.calls[1]![1].body).toBeUndefined();
+  });
+
   it("rejects non-2xx responses with status and parsed body", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const body = { message: "Project not found", code: "NOT_FOUND" };
