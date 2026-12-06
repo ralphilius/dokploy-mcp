@@ -2,16 +2,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// Mock apiClient before server.ts is imported — it calls getClientConfig() at
-// module level which requires DOKPLOY_URL/DOKPLOY_API_KEY env vars.
-vi.mock("./utils/apiClient.js", () => ({
-  default: { get: vi.fn(), post: vi.fn() },
-  setAuthToken: vi.fn(),
-  clearAuthToken: vi.fn(),
-}));
+import { generatedTools } from "./generated/tools.js";
+import { createServer } from "./server.js";
+import { loadConfig } from "./utils/clientConfig.js";
 
-const { createServer } = await import("./server.js");
-const { generatedTools } = await import("./generated/tools.js");
+const apiClient = { get: vi.fn(), post: vi.fn() };
 
 function countByTags(tags: string[]): number {
   const wanted = new Set(tags.map((tag) => tag.toLowerCase()));
@@ -28,7 +23,12 @@ describe("MCP server tools/list", () => {
   });
 
   async function getToolList() {
-    const server = createServer();
+    const config = loadConfig({
+      ...process.env,
+      DOKPLOY_URL: "https://dokploy.example.com",
+      DOKPLOY_API_KEY: "test-key",
+    });
+    const server = createServer(config, apiClient);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     const client = new Client({ name: "test-client", version: "1.0.0" });

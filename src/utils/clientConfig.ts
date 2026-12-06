@@ -1,5 +1,13 @@
 import { DEFAULT_REDACTED_FIELDS } from "./redactSensitive.js";
 
+export type ConfigEnv = Readonly<Record<string, unknown>>;
+
+export interface ToolsetConfig {
+  enabledTags: string | undefined;
+  disabledTags: string | undefined;
+  toolPreset: string | undefined;
+}
+
 export interface Config {
   dokployUrl: string;
   authToken: string;
@@ -9,6 +17,7 @@ export interface Config {
   retryDelay: number;
   redactEnv: boolean;
   redactFields: string[];
+  toolset: ToolsetConfig;
 }
 
 const RESERVED_CUSTOM_HEADER_NAMES = new Set(["x-api-key", "content-type", "accept"]);
@@ -58,59 +67,54 @@ export function parseCustomHeaders(rawHeaders: string | undefined): Record<strin
   return customHeaders;
 }
 
-class ConfigManager {
-  private static instance: ConfigManager;
-  private config: Config | null = null;
-
-  private constructor() {}
-
-  static getInstance(): ConfigManager {
-    if (!ConfigManager.instance) {
-      ConfigManager.instance = new ConfigManager();
-    }
-    return ConfigManager.instance;
-  }
-
-  getConfig(): Config {
-    if (!this.config) {
-      this.config = this.loadConfig();
-    }
-    return this.config;
-  }
-
-  private loadConfig(): Config {
-    const dokployUrl = process.env.DOKPLOY_URL;
-    const authToken = process.env.DOKPLOY_API_KEY;
-
-    if (!dokployUrl) {
-      throw new Error("Environment variable DOKPLOY_URL is not defined");
-    }
-    if (!authToken) {
-      throw new Error("Environment variable DOKPLOY_API_KEY is not defined");
-    }
-
-    const redactEnv = parseBoolean(process.env.DOKPLOY_REDACT_ENV, true);
-    const parsedFields =
-      process.env.DOKPLOY_REDACT_FIELDS?.split(",")
-        .map((f) => f.trim())
-        .filter((f) => f.length > 0) ?? [];
-    const redactFields = parsedFields.length > 0 ? parsedFields : DEFAULT_REDACTED_FIELDS;
-
-    return {
-      dokployUrl,
-      authToken,
-      customHeaders: parseCustomHeaders(process.env.DOKPLOY_CUSTOM_HEADERS),
-      timeout: parseInt(process.env.DOKPLOY_TIMEOUT || "30000", 10),
-      retryAttempts: parseInt(process.env.DOKPLOY_RETRY_ATTEMPTS || "3", 10),
-      retryDelay: parseInt(process.env.DOKPLOY_RETRY_DELAY || "1000", 10),
-      redactEnv,
-      redactFields,
-    };
-  }
+function readString(env: ConfigEnv, name: string): string | undefined {
+  const value = env[name];
+  return typeof value === "string" ? value : undefined;
 }
 
+export function loadConfig(env: ConfigEnv): Config {
+  const dokployUrl = readString(env, "DOKPLOY_URL");
+  const authToken = readString(env, "DOKPLOY_API_KEY");
+
+  if (!dokployUrl) {
+    throw new Error("Environment variable DOKPLOY_URL is not defined");
+  }
+  if (!authToken) {
+    throw new Error("Environment variable DOKPLOY_API_KEY is not defined");
+  }
+
+  const redactEnv = parseBoolean(readString(env, "DOKPLOY_REDACT_ENV"), true);
+  const parsedFields =
+    readString(env, "DOKPLOY_REDACT_FIELDS")
+      ?.split(",")
+      .map((f) => f.trim())
+      .filter((f) => f.length > 0) ?? [];
+  const redactFields = parsedFields.length > 0 ? parsedFields : DEFAULT_REDACTED_FIELDS;
+
+  return {
+    dokployUrl,
+    authToken,
+    customHeaders: parseCustomHeaders(readString(env, "DOKPLOY_CUSTOM_HEADERS")),
+    timeout: parseInt(readString(env, "DOKPLOY_TIMEOUT") || "30000", 10),
+    retryAttempts: parseInt(readString(env, "DOKPLOY_RETRY_ATTEMPTS") || "3", 10),
+    retryDelay: parseInt(readString(env, "DOKPLOY_RETRY_DELAY") || "1000", 10),
+    redactEnv,
+    redactFields,
+    toolset: {
+      enabledTags: readString(env, "DOKPLOY_ENABLED_TAGS"),
+      disabledTags: readString(env, "DOKPLOY_DISABLED_TAGS"),
+      toolPreset: readString(env, "DOKPLOY_TOOL_PRESET"),
+    },
+  };
+}
+
+let nodeConfig: Config | null = null;
+
 export function getClientConfig(): Config {
-  return ConfigManager.getInstance().getConfig();
+  if (!nodeConfig) {
+    nodeConfig = loadConfig(process.env);
+  }
+  return nodeConfig;
 }
 
 function parseBoolean(value: string | undefined, fallback: boolean): boolean {

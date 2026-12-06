@@ -1,9 +1,18 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import {
+  CallToolRequestSchema,
+  type CallToolResult,
+  ErrorCode,
+  ListToolsRequestSchema,
+  McpError,
+} from "@modelcontextprotocol/sdk/types.js";
 import type { ZodObject, ZodRawShape } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { generatedTools } from "./generated/tools.js";
 import { createHandler } from "./handler.js";
+import type { ToolDefinition } from "./types.js";
+import { type ApiClient, createApiClient } from "./utils/apiClient.js";
+import type { Config, ToolsetConfig } from "./utils/clientConfig.js";
 import { createLogger } from "./utils/logger.js";
 
 const logger = createLogger("MCP-Server");
@@ -35,10 +44,10 @@ function isToolPreset(value: string): value is ToolPreset {
   return Object.hasOwn(TOOL_PRESETS, value);
 }
 
-function getEnabledTools() {
-  const enabledTags = process.env.DOKPLOY_ENABLED_TAGS;
-  const disabledTags = parseTagList(process.env.DOKPLOY_DISABLED_TAGS);
-  const requestedPreset = process.env.DOKPLOY_TOOL_PRESET?.trim().toLowerCase() || "all";
+function getEnabledTools(toolset: ToolsetConfig) {
+  const enabledTags = toolset.enabledTags;
+  const disabledTags = parseTagList(toolset.disabledTags);
+  const requestedPreset = toolset.toolPreset?.trim().toLowerCase() || "all";
   const preset: ToolPreset = isToolPreset(requestedPreset) ? requestedPreset : "all";
 
   if (!isToolPreset(requestedPreset)) {
@@ -140,6 +149,17 @@ function stripUnsupportedRegexPatterns(value: unknown): void {
 // error on tools/list. We bypass the SDK's auto-generated handler by
 // registering our own with pre-converted draft-2020-12 schemas.
 // See https://github.com/Dokploy/mcp/issues/32
+const jsonSchemaCache = new WeakMap<ToolDefinition, Record<string, unknown>>();
+
+function getToolInputSchema(tool: ToolDefinition): Record<string, unknown> {
+  let schema = jsonSchemaCache.get(tool);
+  if (!schema) {
+    schema = toDraft2020_12JsonSchema(tool.schema);
+    jsonSchemaCache.set(tool, schema);
+  }
+  return schema;
+}
+
 function toDraft2020_12JsonSchema(schema: ZodObject<ZodRawShape>): Record<string, unknown> {
   const result = zodToJsonSchema(schema, {
     target: "jsonSchema2019-09",
@@ -152,34 +172,47 @@ function toDraft2020_12JsonSchema(schema: ZodObject<ZodRawShape>): Record<string
   return result;
 }
 
-export function createServer() {
-  const server = new McpServer({
-    name: "dokploy",
-    version: "2.0.0",
+function toolError(message: string): CallToolResult {
+  return { content: [{ type: "text", text: message }], isError: true };
+}
+
+// Tools are dispatched from a lookup table instead of McpServer.tool() so a
+// server can be built per request (stateless Worker) without registering all
+// ~600 tools each time; tools/list reuses the cached JSON schemas.
+export function createServer(config: Config, apiClient: ApiClient = createApiClient(config)) {
+  const server = new Server({ name: "dokploy", version: "2.0.0" }, { capabilities: { tools: {} } });
+
+  const tools = getEnabledTools(config.toolset);
+  const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: getToolInputSchema(tool),
+      annotations: tool.annotations,
+    })),
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+    const { name } = request.params;
+    try {
+      const tool = toolsByName.get(name);
+      if (!tool) {
+        throw new McpError(ErrorCode.InvalidParams, `Tool ${name} not found`);
+      }
+      const parsed = await tool.schema.safeParseAsync(request.params.arguments);
+      if (!parsed.success) {
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `Input validation error: Invalid arguments for tool ${name}: ${parsed.error.message}`,
+        );
+      }
+      return await createHandler(tool, config, apiClient)(parsed.data);
+    } catch (error) {
+      return toolError(error instanceof Error ? error.message : String(error));
+    }
   });
-
-  const tools = getEnabledTools();
-
-  for (const tool of tools) {
-    server.tool(
-      tool.name,
-      tool.description,
-      tool.schema.shape,
-      tool.annotations ?? {},
-      createHandler(tool),
-    );
-  }
-
-  const toolList = tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: toDraft2020_12JsonSchema(tool.schema),
-    annotations: tool.annotations,
-  }));
-
-  server.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: toolList,
-  }));
 
   return server;
 }

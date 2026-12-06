@@ -1,16 +1,16 @@
 import type { ToolDefinition } from "./types.js";
-import apiClient from "./utils/apiClient.js";
+import type { ApiClient } from "./utils/apiClient.js";
 import { getServerErrorMessage } from "./utils/apiError.js";
-import { getClientConfig } from "./utils/clientConfig.js";
+import type { Config } from "./utils/clientConfig.js";
 import { createLogger } from "./utils/logger.js";
 import { redactSensitive } from "./utils/redactSensitive.js";
 import { ResponseFormatter } from "./utils/responseFormatter.js";
 
 const logger = createLogger("ToolHandler");
 
-export function createHandler(tool: ToolDefinition) {
+export function createHandler(tool: ToolDefinition, config: Config, apiClient: ApiClient) {
   return async (input: Record<string, unknown>) => {
-    const { redactEnv, redactFields } = getClientConfig();
+    const { redactEnv, redactFields } = config;
     const redact = <T>(value: T): T => (redactEnv ? redactSensitive(value, redactFields) : value);
 
     try {
