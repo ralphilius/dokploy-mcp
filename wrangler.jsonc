@@ -3,10 +3,16 @@
   "name": "dokploy-mcp",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
+  // Served on workers.dev; protect it (and preview URLs) with Cloudflare Access,
+  // see README "Cloudflare Worker".
+  "workers_dev": true,
   "observability": { "enabled": true },
   "vars": {
-    // Base URL of your Dokploy instance (without /api).
-    "DOKPLOY_URL": "https://dokploy.example.com"
+    // Base URL of your Dokploy instance (without /api). Requests can't override it.
+    "DOKPLOY_URL": "https://paas.ralphilius.com"
+    // Optional Cloudflare Access JWT check (set both to enable):
+    // "ACCESS_TEAM_DOMAIN": "<team>.cloudflareaccess.com",
+    // "ACCESS_AUD": "<Access application AUD tag>",
     // Optional, see README "Environment Variables":
     // "DOKPLOY_TOOL_PRESET": "deploy",
     // "DOKPLOY_ENABLED_TAGS": "project,application",
@@ -15,10 +21,9 @@
     // "DOKPLOY_REDACT_ENV": "true",
     // "DOKPLOY_REDACT_FIELDS": ""
   }
-  // Secrets (never put them here): set with `wrangler secret put <NAME>`
-  //   MCP_AUTH_TOKEN          bearer token MCP clients must send
-  //   DOKPLOY_API_KEY         Dokploy API key
-  //   CF_ACCESS_CLIENT_ID     optional Cloudflare Access service token ID
-  //   CF_ACCESS_CLIENT_SECRET optional Cloudflare Access service token secret
-  //   DOKPLOY_CUSTOM_HEADERS  optional JSON object of extra headers (secret when it holds credentials)
+  // Optional secrets (never put them here): `wrangler secret put <NAME>`
+  //   MCP_AUTH_TOKEN          extra bearer token clients must send
+  //   DOKPLOY_CUSTOM_HEADERS  JSON object of extra headers sent to Dokploy
+  // Dokploy and Access credentials are not stored on the Worker: clients send
+  // X-Dokploy-Api-Key and CF-Access-Client-Id/Secret with every request.
 }

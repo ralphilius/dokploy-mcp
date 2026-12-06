@@ -192,9 +192,6 @@ function toolError(message: string): CallToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
-// Tools are dispatched from a lookup table instead of McpServer.tool() so a
-// server can be built per request (stateless Worker) without registering all
-// ~600 tools each time; tools/list reuses the cached JSON schemas.
 export function createServer(config: Config, apiClient: ApiClient = createApiClient(config)) {
   const server = new Server({ name: "dokploy", version: "2.0.0" }, { capabilities: { tools: {} } });
 

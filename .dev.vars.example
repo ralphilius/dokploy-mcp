@@ -1,2 +1,2 @@
+# Optional: require Authorization: Bearer <token> on /mcp
 MCP_AUTH_TOKEN=replace-with-a-long-random-token
-DOKPLOY_API_KEY=replace-with-your-dokploy-api-key

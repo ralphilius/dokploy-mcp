@@ -366,67 +366,64 @@ MCP_TRANSPORT=http npx -y @dokploy/mcp
 | `/sse` | GET | SSE stream initialization |
 | `/messages` | POST | Client message posting |
 
-### Cloudflare Worker (Remote, Bearer Auth)
+### Cloudflare Worker (Remote)
 
-`src/worker.ts` runs the same tools as a Cloudflare Worker, so remote MCP clients can reach Dokploy without a local Node process. The Worker serves MCP Streamable HTTP at `/mcp` in stateless mode: every POST builds a fresh server and transport, responses are plain JSON, and there are no sessions, so `GET`/`DELETE /mcp` return `405` and the legacy SSE endpoints are not available. `GET /` and `GET /health` return a bare `ok` without authentication.
+`src/worker.ts` runs the same tools as a Cloudflare Worker, so remote MCP clients can reach Dokploy without a local Node process. The Worker serves MCP Streamable HTTP at `/mcp` in stateless mode: every POST builds a fresh server and transport, responses are plain JSON, and there are no sessions, so `GET`/`DELETE /mcp` return `405` and the legacy SSE endpoints are not available. `GET /` and `GET /health` return a bare `ok`.
 
-Every request to `/mcp` must send `Authorization: Bearer <MCP_AUTH_TOKEN>`. The token is compared in constant time; a missing or wrong token gets `401` with a `WWW-Authenticate` header. If the `MCP_AUTH_TOKEN` secret is not set, the Worker refuses every `/mcp` request.
+**Credentials come from the client.** The Worker stores no Dokploy or Access credentials. Each request to `/mcp` carries them as headers, and the Worker forwards them to Dokploy for that request only, without caching or logging them:
+
+| Request header | Required | Sent to Dokploy as |
+|----------------|----------|--------------------|
+| `X-Dokploy-Api-Key` | yes (`401` when missing) | `x-api-key` |
+| `CF-Access-Client-Id` + `CF-Access-Client-Secret` | optional, both or neither | the same two headers |
+| `Authorization: Bearer <MCP_AUTH_TOKEN>` | only when the `MCP_AUTH_TOKEN` secret is set | not forwarded |
+
+The Dokploy URL comes only from the `DOKPLOY_URL` var, never from the request, so the Worker can't be used as a proxy to other hosts. Requests to Dokploy don't follow redirects: when Cloudflare Access in front of Dokploy answers with its login redirect or a 401/403 page, the tool returns `Cloudflare Access rejected the request: check the service token and the Service Auth policy` instead of HTML.
+
+**Worker configuration:**
 
 | Name | Kind | Description |
 |------|------|-------------|
 | `DOKPLOY_URL` | var (`wrangler.jsonc`) | Your Dokploy base URL |
-| `DOKPLOY_API_KEY` | secret | Dokploy API key |
-| `MCP_AUTH_TOKEN` | secret | Bearer token clients must send |
-| `CF_ACCESS_CLIENT_ID` | secret (optional) | Cloudflare Access service token client ID, sent as `CF-Access-Client-Id` |
-| `CF_ACCESS_CLIENT_SECRET` | secret (optional) | Cloudflare Access service token secret, sent as `CF-Access-Client-Secret` |
-| `DOKPLOY_CUSTOM_HEADERS` | secret (optional) | JSON object of extra headers; set it as a secret (not a var) whenever it carries credentials |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | vars (optional, set both) | Verify the `Cf-Access-Jwt-Assertion` header (RS256, keys from `https://<team>/cdn-cgi/access/certs`, audience and expiry checked); missing or invalid tokens get `403` |
+| `MCP_AUTH_TOKEN` | secret (optional) | Extra bearer token required on `/mcp`, compared in constant time |
+| `DOKPLOY_CUSTOM_HEADERS` | secret (optional) | JSON object of extra headers sent to Dokploy; use a secret, not a var, whenever it carries credentials |
 
-The other options from [Environment Variables](#environment-variables) (`DOKPLOY_TOOL_PRESET`, `DOKPLOY_ENABLED_TAGS`, `DOKPLOY_DISABLED_TAGS`, `DOKPLOY_TIMEOUT`, `DOKPLOY_REDACT_ENV`, `DOKPLOY_REDACT_FIELDS`) work as Worker vars.
+The toolset and client options from [Environment Variables](#environment-variables) (`DOKPLOY_TOOL_PRESET`, `DOKPLOY_ENABLED_TAGS`, `DOKPLOY_DISABLED_TAGS`, `DOKPLOY_TIMEOUT`, `DOKPLOY_REDACT_ENV`, `DOKPLOY_REDACT_FIELDS`) work as Worker vars. `DOKPLOY_API_KEY` and `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` are read only by the Node stdio/HTTP modes; the Worker ignores them.
 
 **Deploy:**
 
-1. Set `DOKPLOY_URL` in `wrangler.jsonc` (and any optional vars).
-2. Log in and set the secrets (wrangler prompts for each value, so it stays out of your shell history and the repo):
+```bash
+pnpm install
+npx wrangler login
+pnpm worker:check    # wrangler deploy --dry-run --outdir dist-worker
+pnpm worker:deploy   # wrangler deploy
+# optional extra bearer token (wrangler prompts for the value):
+npx wrangler secret put MCP_AUTH_TOKEN
+```
 
-   ```bash
-   pnpm install
-   npx wrangler login
-   openssl rand -hex 32   # generate a token for MCP_AUTH_TOKEN
-   npx wrangler secret put MCP_AUTH_TOKEN
-   npx wrangler secret put DOKPLOY_API_KEY
-   # optional: npx wrangler secret put DOKPLOY_CUSTOM_HEADERS
-   ```
+The server URL is `https://dokploy-mcp.<your-subdomain>.workers.dev/mcp`.
 
-3. Check the bundle, then deploy:
-
-   ```bash
-   pnpm worker:check    # wrangler deploy --dry-run --outdir dist-worker
-   pnpm worker:deploy   # wrangler deploy
-   ```
-
-The server URL is `https://dokploy-mcp.<your-subdomain>.workers.dev/mcp` (or your custom domain). For local testing with `wrangler dev`, copy `.dev.vars.example` to `.dev.vars`.
-
-All ~600 tools fit easily in the Workers Free bundle limit (about 1.1 MiB, 165 KiB gzipped). The first `tools/list` in a fresh isolate converts every tool schema to JSON Schema, which can go past the 10 ms CPU limit of Workers Free; `DOKPLOY_TOOL_PRESET` or `DOKPLOY_ENABLED_TAGS` keeps that small.
-
-**Dokploy behind Cloudflare Access:** if your Dokploy dashboard is protected by Cloudflare Access, give the Worker a service token:
+**Protect the Worker and Dokploy with Cloudflare Access** (one service token for both):
 
 1. In Cloudflare Zero Trust, go to **Access → Service credentials → Service Tokens** and create a token. Copy the Client ID and Client Secret (the secret is shown once).
-2. Open the Access application that protects your Dokploy host and add a policy with action **Service Auth** that includes that service token. Keep your existing Allow policies for people.
-3. Store the token on the Worker:
+2. In the Worker's **Settings → Domains & Routes**, enable **Cloudflare Access** for both the `workers.dev` route and **Preview URLs**. This creates an Access application for the Worker's hostnames.
+3. Edit that Access application and add a policy with action **Service Auth** that includes the service token. Optionally copy its **Application Audience (AUD) tag** into `ACCESS_AUD` and your team domain (`<team>.cloudflareaccess.com`) into `ACCESS_TEAM_DOMAIN`, so the Worker also verifies the Access JWT itself.
+4. Open the Access application that protects your Dokploy host and add a **Service Auth** policy with the same service token. Keep the existing Allow policies for people.
 
-   ```bash
-   npx wrangler secret put CF_ACCESS_CLIENT_ID
-   npx wrangler secret put CF_ACCESS_CLIENT_SECRET
-   ```
+With that, the same `CF-Access-Client-Id`/`CF-Access-Client-Secret` headers get the request through Access on the Worker, and the Worker forwards them so they also pass Access on Dokploy.
 
-Both must be set together. The Worker sends them as `CF-Access-Client-Id` / `CF-Access-Client-Secret` on every Dokploy request, next to `x-api-key`, and they take precedence over the same headers in `DOKPLOY_CUSTOM_HEADERS`. Dokploy requests don't follow redirects: if Access answers with a redirect to its login page or an Access 401/403 page, the tool returns `Cloudflare Access rejected the request: check the service token and the Service Auth policy` instead of HTML.
+The full toolset fits in the Workers Free bundle limit (about 1.1 MiB, 166 KiB gzipped). The first `tools/list` in a fresh isolate converts every tool schema to JSON Schema, which can go past the 10 ms CPU limit of Workers Free; `DOKPLOY_TOOL_PRESET` or `DOKPLOY_ENABLED_TAGS` keeps that small.
 
-**Client configuration** (replace the URL and `<MCP_AUTH_TOKEN>`):
+**Client configuration** (replace the URL and placeholders; drop the `Authorization` header if `MCP_AUTH_TOKEN` is unset, and the CF-Access headers if you don't use Access):
 
 Claude Code:
 
 ```bash
 claude mcp add --transport http dokploy https://dokploy-mcp.<your-subdomain>.workers.dev/mcp \
+  --header "X-Dokploy-Api-Key: <DOKPLOY_API_KEY>" \
+  --header "CF-Access-Client-Id: <SERVICE_TOKEN_ID>" \
+  --header "CF-Access-Client-Secret: <SERVICE_TOKEN_SECRET>" \
   --header "Authorization: Bearer <MCP_AUTH_TOKEN>"
 ```
 
@@ -438,6 +435,9 @@ Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`):
     "dokploy": {
       "url": "https://dokploy-mcp.<your-subdomain>.workers.dev/mcp",
       "headers": {
+        "X-Dokploy-Api-Key": "<DOKPLOY_API_KEY>",
+        "CF-Access-Client-Id": "<SERVICE_TOKEN_ID>",
+        "CF-Access-Client-Secret": "<SERVICE_TOKEN_SECRET>",
         "Authorization": "Bearer <MCP_AUTH_TOKEN>"
       }
     }
@@ -445,7 +445,7 @@ Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`):
 }
 ```
 
-Claude Desktop (`claude_desktop_config.json`, bridged through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) because the config file only starts local servers):
+Claude Desktop and claude.ai **custom connectors can't send custom headers**, so they can't use this Worker directly. Claude Desktop can still reach it through the local [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge in `claude_desktop_config.json`:
 
 ```json
 {
@@ -456,11 +456,16 @@ Claude Desktop (`claude_desktop_config.json`, bridged through [`mcp-remote`](htt
         "-y",
         "mcp-remote",
         "https://dokploy-mcp.<your-subdomain>.workers.dev/mcp",
-        "--header",
-        "Authorization:${DOKPLOY_MCP_AUTH}"
+        "--header", "X-Dokploy-Api-Key:${DOKPLOY_API_KEY}",
+        "--header", "CF-Access-Client-Id:${CF_ACCESS_CLIENT_ID}",
+        "--header", "CF-Access-Client-Secret:${CF_ACCESS_CLIENT_SECRET}",
+        "--header", "Authorization:${MCP_AUTH_HEADER}"
       ],
       "env": {
-        "DOKPLOY_MCP_AUTH": "Bearer <MCP_AUTH_TOKEN>"
+        "DOKPLOY_API_KEY": "<DOKPLOY_API_KEY>",
+        "CF_ACCESS_CLIENT_ID": "<SERVICE_TOKEN_ID>",
+        "CF_ACCESS_CLIENT_SECRET": "<SERVICE_TOKEN_SECRET>",
+        "MCP_AUTH_HEADER": "Bearer <MCP_AUTH_TOKEN>"
       }
     }
   }
@@ -587,7 +592,7 @@ All tools include semantic annotations (`readOnlyHint`, `destructiveHint`, `idem
 Built with **@modelcontextprotocol/sdk**, **TypeScript**, and **Zod** for type-safe schema validation:
 
 - **508 Tools** covering the entire Dokploy API
-- **Multiple Transports**: Stdio (default), HTTP (Streamable HTTP + legacy SSE), and a stateless Cloudflare Worker with bearer auth
+- **Multiple Transports**: Stdio (default), HTTP (Streamable HTTP + legacy SSE), and a stateless Cloudflare Worker with per-request client credentials
 - **Auto-generated Tools**: Tools are generated from the Dokploy OpenAPI spec via `pnpm generate:all`
 - **Tool Filtering**: Load only the categories you need via `DOKPLOY_ENABLED_TAGS`
 - **Robust Error Handling**: Centralized `fetch`-based API client with timeouts and structured error logging
