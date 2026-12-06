@@ -17,7 +17,14 @@ export interface ApiClient {
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-export type ApiErrorCode = "ERR_BAD_RESPONSE" | "ERR_NETWORK" | "ECONNABORTED";
+export type ApiErrorCode =
+  | "ERR_BAD_RESPONSE"
+  | "ERR_NETWORK"
+  | "ECONNABORTED"
+  | "ERR_ACCESS_DENIED";
+
+export const CLOUDFLARE_ACCESS_REJECTED_MESSAGE =
+  "Cloudflare Access rejected the request: check the service token and the Service Auth policy";
 
 export class DokployApiError extends Error {
   readonly code: ApiErrorCode;
@@ -73,15 +80,38 @@ export function createApiClient(config: Config, fetchImpl?: FetchLike): ApiClien
         method,
         headers,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        redirect: "manual",
         signal: AbortSignal.timeout(config.timeout),
       });
     } catch (error) {
       throw toRequestError(error, method, path, config.timeout);
     }
 
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      throw toRequestError(error, method, path, config.timeout);
+    }
+
+    if (isAccessRejection(response, text, url)) {
+      const error = new DokployApiError(CLOUDFLARE_ACCESS_REJECTED_MESSAGE, {
+        code: "ERR_ACCESS_DENIED",
+        method,
+        url: path,
+        status: response.status,
+      });
+      logger.error("Cloudflare Access rejected the request", {
+        method,
+        url: path,
+        status: response.status,
+      });
+      throw error;
+    }
+
     let data: unknown;
     try {
-      data = parseBody(await response.text());
+      data = parseBody(text);
     } catch (error) {
       throw toRequestError(error, method, path, config.timeout);
     }
@@ -112,6 +142,30 @@ export function createApiClient(config: Config, fetchImpl?: FetchLike): ApiClien
     get: (path, options) => request("GET", path, options?.params, undefined),
     post: (path, body) => request("POST", path, undefined, body ?? undefined),
   };
+}
+
+const ACCESS_STATUSES = new Set([301, 302, 303, 307, 308, 401, 403]);
+const LOGIN_PATH_PATTERN = /\/cdn-cgi\/access\/|\/(login|signin|sign-in)\b/i;
+
+function isAccessRejection(response: Response, body: string, requestUrl: string): boolean {
+  if (!ACCESS_STATUSES.has(response.status)) return false;
+
+  const location = response.headers.get("Location");
+  if (location) {
+    try {
+      const target = new URL(location, requestUrl);
+      if (target.hostname.endsWith(".cloudflareaccess.com")) return true;
+      if (LOGIN_PATH_PATTERN.test(target.pathname)) return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const contentType = response.headers.get("Content-Type") ?? "";
+  return (
+    contentType.includes("text/html") &&
+    /cloudflareaccess\.com|cloudflare access|\/cdn-cgi\/access\//i.test(body)
+  );
 }
 
 function buildQueryString(params: QueryParams | undefined): string {

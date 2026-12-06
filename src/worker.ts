@@ -7,6 +7,8 @@ export interface Env {
   DOKPLOY_URL?: string;
   DOKPLOY_API_KEY?: string;
   MCP_AUTH_TOKEN?: string;
+  CF_ACCESS_CLIENT_ID?: string;
+  CF_ACCESS_CLIENT_SECRET?: string;
   [key: string]: unknown;
 }
 

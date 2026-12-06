@@ -1,6 +1,9 @@
 import { DokployApiError } from "./apiClient.js";
 
 export function getServerErrorMessage(error: unknown): string | undefined {
+  if (error instanceof DokployApiError && error.code === "ERR_ACCESS_DENIED") {
+    return error.message;
+  }
   if (!(error instanceof DokployApiError) || error.status === undefined) {
     return undefined;
   }

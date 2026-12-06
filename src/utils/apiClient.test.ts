@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApiClient, DokployApiError, type FetchLike } from "./apiClient.js";
+import {
+  CLOUDFLARE_ACCESS_REJECTED_MESSAGE,
+  createApiClient,
+  DokployApiError,
+  type FetchLike,
+} from "./apiClient.js";
 import { loadConfig } from "./clientConfig.js";
 
 const config = loadConfig({
@@ -118,5 +123,59 @@ describe("createApiClient", () => {
       code: "ERR_NETWORK",
       status: undefined,
     });
+  });
+
+  it("does not follow redirects", async () => {
+    const fetchImpl = mockFetch(() => Response.json({}));
+    await createApiClient(config, fetchImpl).get("/project.all");
+
+    expect(fetchImpl.mock.calls[0]![1].redirect).toBe("manual");
+  });
+
+  it.each([
+    [
+      "a redirect to the Access login",
+      () =>
+        new Response(null, {
+          status: 302,
+          headers: { Location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/paas" },
+        }),
+    ],
+    [
+      "a redirect to a login page",
+      () => new Response(null, { status: 302, headers: { Location: "/login?next=/api" } }),
+    ],
+    [
+      "a 403 Access HTML page",
+      () =>
+        new Response("<html><title>Forbidden</title>Cloudflare Access</html>", {
+          status: 403,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        }),
+    ],
+  ])("turns %s into a Cloudflare Access error", async (_label, response) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const client = createApiClient(config, mockFetch(response));
+
+    const error = await client.get("/project.all").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(DokployApiError);
+    expect(error).toMatchObject({
+      message: CLOUDFLARE_ACCESS_REJECTED_MESSAGE,
+      code: "ERR_ACCESS_DENIED",
+      data: undefined,
+    });
+  });
+
+  it("keeps Dokploy's own 401 JSON errors as API errors", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const client = createApiClient(
+      config,
+      mockFetch(() => Response.json({ message: "Unauthorized" }, { status: 401 })),
+    );
+
+    const error = await client.get("/project.all").catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: "ERR_BAD_RESPONSE", status: 401 });
   });
 });

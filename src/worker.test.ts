@@ -249,4 +249,36 @@ describe("worker MCP handler", () => {
     );
     expect(dokployFetch).not.toHaveBeenCalled();
   });
+
+  it("sends the Access service token and reports Access rejections clearly", async () => {
+    dokployFetch.mockResolvedValue(
+      new Response(null, {
+        status: 302,
+        headers: { Location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/paas" },
+      }),
+    );
+    const client = await connectClient({
+      ...baseEnv,
+      CF_ACCESS_CLIENT_ID: "id.access",
+      CF_ACCESS_CLIENT_SECRET: "access-secret",
+    });
+
+    const result = await client.callTool({ name: "project-all", arguments: {} });
+    await client.close();
+
+    const [, init] = dokployFetch.mock.calls[0]!;
+    expect(init?.redirect).toBe("manual");
+    expect(init?.headers).toMatchObject({
+      "CF-Access-Client-Id": "id.access",
+      "CF-Access-Client-Secret": "access-secret",
+      "x-api-key": "test-dokploy-key",
+    });
+    expect(result.isError).toBe(true);
+    const content = result.content as { type: string; text: string }[];
+    expect(JSON.parse(content[0]!.text)).toEqual({
+      success: false,
+      error:
+        "Cloudflare Access rejected the request: check the service token and the Service Auth policy",
+    });
+  });
 });

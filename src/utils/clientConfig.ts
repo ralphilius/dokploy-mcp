@@ -72,6 +72,29 @@ function readString(env: ConfigEnv, name: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+export function buildCustomHeaders(env: ConfigEnv): Record<string, string> {
+  const headers = parseCustomHeaders(readString(env, "DOKPLOY_CUSTOM_HEADERS"));
+  const accessClientId = readString(env, "CF_ACCESS_CLIENT_ID") || undefined;
+  const accessClientSecret = readString(env, "CF_ACCESS_CLIENT_SECRET") || undefined;
+
+  if (!accessClientId && !accessClientSecret) {
+    return headers;
+  }
+  if (!accessClientId || !accessClientSecret) {
+    throw new Error(
+      "Environment variables CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must be set together",
+    );
+  }
+
+  const accessHeaderNames = new Set(["cf-access-client-id", "cf-access-client-secret"]);
+  for (const name of Object.keys(headers)) {
+    if (accessHeaderNames.has(name.toLowerCase())) delete headers[name];
+  }
+  headers["CF-Access-Client-Id"] = accessClientId;
+  headers["CF-Access-Client-Secret"] = accessClientSecret;
+  return headers;
+}
+
 function parsePositiveInteger(value: string | undefined, fallback: number): number {
   const parsed = parseInt(value ?? "", 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -99,7 +122,7 @@ export function loadConfig(env: ConfigEnv): Config {
   return {
     dokployUrl,
     authToken,
-    customHeaders: parseCustomHeaders(readString(env, "DOKPLOY_CUSTOM_HEADERS")),
+    customHeaders: buildCustomHeaders(env),
     timeout: parsePositiveInteger(readString(env, "DOKPLOY_TIMEOUT"), 30000),
     retryAttempts: parseInt(readString(env, "DOKPLOY_RETRY_ATTEMPTS") || "3", 10),
     retryDelay: parseInt(readString(env, "DOKPLOY_RETRY_DELAY") || "1000", 10),

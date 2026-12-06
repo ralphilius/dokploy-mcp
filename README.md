@@ -377,7 +377,9 @@ Every request to `/mcp` must send `Authorization: Bearer <MCP_AUTH_TOKEN>`. The 
 | `DOKPLOY_URL` | var (`wrangler.jsonc`) | Your Dokploy base URL |
 | `DOKPLOY_API_KEY` | secret | Dokploy API key |
 | `MCP_AUTH_TOKEN` | secret | Bearer token clients must send |
-| `DOKPLOY_CUSTOM_HEADERS` | secret (optional) | JSON object of extra headers, e.g. Cloudflare Access service tokens |
+| `CF_ACCESS_CLIENT_ID` | secret (optional) | Cloudflare Access service token client ID, sent as `CF-Access-Client-Id` |
+| `CF_ACCESS_CLIENT_SECRET` | secret (optional) | Cloudflare Access service token secret, sent as `CF-Access-Client-Secret` |
+| `DOKPLOY_CUSTOM_HEADERS` | secret (optional) | JSON object of extra headers; set it as a secret (not a var) whenever it carries credentials |
 
 The other options from [Environment Variables](#environment-variables) (`DOKPLOY_TOOL_PRESET`, `DOKPLOY_ENABLED_TAGS`, `DOKPLOY_DISABLED_TAGS`, `DOKPLOY_TIMEOUT`, `DOKPLOY_REDACT_ENV`, `DOKPLOY_REDACT_FIELDS`) work as Worker vars.
 
@@ -405,6 +407,19 @@ The other options from [Environment Variables](#environment-variables) (`DOKPLOY
 The server URL is `https://dokploy-mcp.<your-subdomain>.workers.dev/mcp` (or your custom domain). For local testing with `wrangler dev`, copy `.dev.vars.example` to `.dev.vars`.
 
 All ~600 tools fit easily in the Workers Free bundle limit (about 1.1 MiB, 165 KiB gzipped). The first `tools/list` in a fresh isolate converts every tool schema to JSON Schema, which can go past the 10 ms CPU limit of Workers Free; `DOKPLOY_TOOL_PRESET` or `DOKPLOY_ENABLED_TAGS` keeps that small.
+
+**Dokploy behind Cloudflare Access:** if your Dokploy dashboard is protected by Cloudflare Access, give the Worker a service token:
+
+1. In Cloudflare Zero Trust, go to **Access → Service credentials → Service Tokens** and create a token. Copy the Client ID and Client Secret (the secret is shown once).
+2. Open the Access application that protects your Dokploy host and add a policy with action **Service Auth** that includes that service token. Keep your existing Allow policies for people.
+3. Store the token on the Worker:
+
+   ```bash
+   npx wrangler secret put CF_ACCESS_CLIENT_ID
+   npx wrangler secret put CF_ACCESS_CLIENT_SECRET
+   ```
+
+Both must be set together. The Worker sends them as `CF-Access-Client-Id` / `CF-Access-Client-Secret` on every Dokploy request, next to `x-api-key`, and they take precedence over the same headers in `DOKPLOY_CUSTOM_HEADERS`. Dokploy requests don't follow redirects: if Access answers with a redirect to its login page or an Access 401/403 page, the tool returns `Cloudflare Access rejected the request: check the service token and the Service Auth policy` instead of HTML.
 
 **Client configuration** (replace the URL and `<MCP_AUTH_TOKEN>`):
 
