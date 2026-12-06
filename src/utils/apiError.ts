@@ -1,10 +1,13 @@
-import axios from "axios";
+import { DokployApiError } from "./apiClient.js";
 
 export function getServerErrorMessage(error: unknown): string | undefined {
-  if (!axios.isAxiosError(error)) {
+  if (error instanceof DokployApiError && error.code === "ERR_UPSTREAM_REJECTED") {
+    return error.message;
+  }
+  if (!(error instanceof DokployApiError) || error.status === undefined) {
     return undefined;
   }
-  const data = error.response?.data;
+  const data = error.data as { issues?: unknown; message?: unknown; code?: unknown } | null;
   const issueMessages: string[] = Array.isArray(data?.issues)
     ? data.issues
         .map((issue: { message?: unknown }) => issue?.message)

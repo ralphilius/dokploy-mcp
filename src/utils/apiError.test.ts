@@ -1,19 +1,19 @@
-import { AxiosError } from "axios";
 import { describe, expect, it } from "vitest";
+import { DokployApiError } from "./apiClient.js";
 import { getServerErrorMessage } from "./apiError.js";
 
-const makeAxiosError = (data: unknown) =>
-  new AxiosError("Request failed with status code 400", "ERR_BAD_REQUEST", undefined, undefined, {
-    data,
+const makeApiError = (data: unknown) =>
+  new DokployApiError("Request failed with status code 400", {
+    code: "ERR_BAD_RESPONSE",
+    method: "POST",
+    url: "/user.update",
     status: 400,
-    statusText: "Bad Request",
-    headers: {},
-    config: {} as never,
+    data,
   });
 
 describe("getServerErrorMessage", () => {
   it("returns the server's validation messages", () => {
-    const error = makeAxiosError({
+    const error = makeApiError({
       message: "Input validation failed",
       code: "BAD_REQUEST",
       issues: [
@@ -32,7 +32,7 @@ describe("getServerErrorMessage", () => {
   });
 
   it("returns the server's error message", () => {
-    const error = makeAxiosError({
+    const error = makeApiError({
       message: "Current password is incorrect",
       code: "BAD_REQUEST",
     });
@@ -41,13 +41,13 @@ describe("getServerErrorMessage", () => {
   });
 
   it("ignores a message that is only the error code", () => {
-    const error = makeAxiosError({ message: "FORBIDDEN", code: "FORBIDDEN" });
+    const error = makeApiError({ message: "FORBIDDEN", code: "FORBIDDEN" });
 
     expect(getServerErrorMessage(error)).toBeUndefined();
   });
 
   it("returns undefined when the server sent no message", () => {
-    expect(getServerErrorMessage(makeAxiosError("<html>"))).toBeUndefined();
+    expect(getServerErrorMessage(makeApiError("<html>"))).toBeUndefined();
     expect(getServerErrorMessage(new Error("Network Error"))).toBeUndefined();
   });
 });

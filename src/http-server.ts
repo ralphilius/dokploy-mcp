@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 import { createServer } from "./server.js";
+import { getClientConfig } from "./utils/clientConfig.js";
 import { createLogger } from "./utils/logger.js";
 
 const PORT = 3000;
@@ -28,6 +29,7 @@ function neverResolve(): Promise<never> {
 }
 
 export async function main() {
+  const config = getClientConfig();
   const app = new Hono<{ Bindings: HttpBindings }>();
 
   const transports = {
@@ -64,7 +66,7 @@ export async function main() {
           }
         };
 
-        const server = createServer();
+        const server = createServer(config);
         await server.connect(
           transport as unknown as import("@modelcontextprotocol/sdk/shared/transport.js").Transport,
         );
@@ -147,7 +149,7 @@ export async function main() {
         delete transports.sse[transport.sessionId];
       });
 
-      const server = createServer();
+      const server = createServer(config);
       await server.connect(transport);
       logger.info("New legacy SSE session initialized", { sessionId: transport.sessionId });
       return neverResolve();

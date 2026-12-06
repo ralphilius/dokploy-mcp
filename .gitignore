@@ -40,3 +40,9 @@ coverage/
 
 # Generated files
 swagger.json
+
+# Cloudflare Worker
+.wrangler/
+dist-worker/
+.dev.vars*
+!.dev.vars.example

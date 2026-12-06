@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCustomHeaders } from "./clientConfig.js";
+import { loadConfig, parseCustomHeaders } from "./clientConfig.js";
 
 describe("parseCustomHeaders", () => {
   it("returns no custom headers when unset", () => {
@@ -56,6 +56,23 @@ describe("parseCustomHeaders", () => {
     expect(() => parseCustomHeaders(JSON.stringify({ ACCEPT: "text/plain" }))).toThrow(
       /cannot override reserved header/,
     );
+  });
+});
+
+describe("loadConfig", () => {
+  const baseEnv = {
+    DOKPLOY_URL: "https://dokploy.example.com",
+    DOKPLOY_API_KEY: "test-key",
+  };
+
+  it("accepts a positive timeout", () => {
+    expect(loadConfig({ ...baseEnv, DOKPLOY_TIMEOUT: "50" }).timeout).toBe(50);
+  });
+
+  it("falls back to the default timeout for invalid or non-positive values", () => {
+    for (const timeout of ["not-a-number", "0", "-100"]) {
+      expect(loadConfig({ ...baseEnv, DOKPLOY_TIMEOUT: timeout }).timeout).toBe(30000);
+    }
   });
 });
 

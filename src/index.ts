@@ -2,6 +2,7 @@
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createServer } from "./server.js";
+import { getClientConfig } from "./utils/clientConfig.js";
 import { createLogger } from "./utils/logger.js";
 
 const logger = createLogger("MCP-Entry");
@@ -26,7 +27,7 @@ async function main() {
   }
 
   // Default: stdio mode
-  const server = createServer();
+  const server = createServer(getClientConfig());
   const transport = new StdioServerTransport();
   await server.connect(transport);
   logger.info("MCP Dokploy CLI server running via stdio");

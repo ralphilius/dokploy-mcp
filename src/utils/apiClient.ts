@@ -1,110 +1,255 @@
-import axios, { type AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
-import { getClientConfig } from "./clientConfig.js";
+import type { Config } from "./clientConfig.js";
 import { createLogger } from "./logger.js";
 
-// Extend the config interface to include metadata
-interface ExtendedAxiosRequestConfig extends InternalAxiosRequestConfig {
-  metadata?: {
-    startTime: number;
+const logger = createLogger("ApiClient");
+
+export type QueryParams = Record<string, unknown>;
+
+export interface ApiResponse<T = unknown> {
+  status: number;
+  data: T;
+}
+
+export interface ApiClient {
+  get<T = unknown>(path: string, options?: { params?: QueryParams }): Promise<ApiResponse<T>>;
+  post<T = unknown>(path: string, body?: unknown): Promise<ApiResponse<T>>;
+}
+
+export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+
+export type ApiErrorCode =
+  | "ERR_BAD_RESPONSE"
+  | "ERR_NETWORK"
+  | "ECONNABORTED"
+  | "ERR_UPSTREAM_REJECTED";
+
+export const UPSTREAM_REJECTED_MESSAGE =
+  "Dokploy's host returned a login, block or redirect page instead of an API response: check DOKPLOY_URL and the edge headers in DOKPLOY_CUSTOM_HEADERS";
+
+export class DokployApiError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status: number | undefined;
+  readonly data: unknown;
+  readonly method: string;
+  readonly url: string;
+
+  constructor(
+    message: string,
+    details: { code: ApiErrorCode; method: string; url: string; status?: number; data?: unknown },
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "DokployApiError";
+    this.code = details.code;
+    this.status = details.status;
+    this.data = details.data;
+    this.method = details.method;
+    this.url = details.url;
+  }
+}
+
+export function createApiClient(config: Config, fetchImpl?: FetchLike): ApiClient {
+  const baseURL = `${config.dokployUrl.replace(/\/+$/, "")}/api`;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    ...config.customHeaders,
+    "x-api-key": config.authToken,
+  };
+  const doFetch: FetchLike = fetchImpl ?? ((input, init) => fetch(input, init));
+
+  async function request<T>(
+    method: "GET" | "POST",
+    path: string,
+    params: QueryParams | undefined,
+    body: unknown,
+  ): Promise<ApiResponse<T>> {
+    const url = `${baseURL}${path}${buildQueryString(params)}`;
+    const startTime = Date.now();
+
+    logger.debug("Making API request", {
+      method,
+      url: path,
+      baseURL,
+      hasData: body !== undefined,
+    });
+
+    let response: Response;
+    try {
+      response = await doFetch(url, {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        redirect: "manual",
+        signal: AbortSignal.timeout(config.timeout),
+      });
+    } catch (error) {
+      throw toRequestError(error, method, path, config.timeout);
+    }
+
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      throw toRequestError(error, method, path, config.timeout);
+    }
+
+    if (isUpstreamRejection(response, text, url)) {
+      const error = new DokployApiError(UPSTREAM_REJECTED_MESSAGE, {
+        code: "ERR_UPSTREAM_REJECTED",
+        method,
+        url: path,
+        status: response.status,
+      });
+      logger.error("Upstream returned a login, block or redirect page", {
+        method,
+        url: path,
+        status: response.status,
+      });
+      throw error;
+    }
+
+    let data: unknown;
+    try {
+      data = parseBody(text);
+    } catch (error) {
+      throw toRequestError(error, method, path, config.timeout);
+    }
+
+    if (!response.ok) {
+      const error = new DokployApiError(`Request failed with status code ${response.status}`, {
+        code: "ERR_BAD_RESPONSE",
+        method,
+        url: path,
+        status: response.status,
+        data,
+      });
+      logServerError(error);
+      throw error;
+    }
+
+    logger.info("API request completed", {
+      method,
+      url: path,
+      status: response.status,
+      duration: `${Date.now() - startTime}ms`,
+    });
+
+    return { status: response.status, data: data as T };
+  }
+
+  return {
+    get: (path, options) => request("GET", path, options?.params, undefined),
+    post: (path, body) => request("POST", path, undefined, body ?? undefined),
   };
 }
 
-// Create logger instance for axios client
-const logger = createLogger("AxiosClient");
+const LOGIN_PATH_PATTERN = /\/cdn-cgi\/access\/|\/(login|signin|sign-in)\b/i;
 
-// Get configuration from existing client config
-const config = getClientConfig();
+function isUpstreamRejection(response: Response, body: string, requestUrl: string): boolean {
+  if (response.status >= 300 && response.status < 400) return true;
+  if (response.status !== 401 && response.status !== 403) return false;
 
-// Default headers for MCP server context
-const DEFAULT_HEADERS = {
-  "Content-Type": "application/json",
-  Accept: "application/json",
-  ...config.customHeaders,
-  "x-api-key": config.authToken,
-} as const;
-
-// Create axios instance with configuration from clientConfig
-// Ensure baseURL includes /api prefix for Dokploy API routes
-const baseURL = `${config.dokployUrl.replace(/\/+$/, "")}/api`;
-
-const apiClient = axios.create({
-  baseURL,
-  timeout: config.timeout,
-  headers: DEFAULT_HEADERS,
-});
-
-// Request interceptor - Add request timing and logging
-apiClient.interceptors.request.use(
-  (config: InternalAxiosRequestConfig) => {
-    // Add request timestamp for performance monitoring
-    (config as ExtendedAxiosRequestConfig).metadata = { startTime: Date.now() };
-
-    logger.debug("Making API request", {
-      method: config.method?.toUpperCase(),
-      url: config.url,
-      baseURL: config.baseURL,
-      hasData: !!config.data,
-    });
-
-    return config;
-  },
-  (error: AxiosError) => {
-    logger.error("Request interceptor error", { error: error.message });
-    return Promise.reject(error);
-  },
-);
-
-// Response interceptor - Handle responses and errors with proper logging
-apiClient.interceptors.response.use(
-  (response: AxiosResponse) => {
-    // Log response time for performance monitoring
-    const metadata = (response.config as ExtendedAxiosRequestConfig).metadata;
-    const startTime = metadata?.startTime;
-
-    if (startTime) {
-      const duration = Date.now() - startTime;
-      logger.info("API request completed", {
-        method: response.config.method?.toUpperCase(),
-        url: response.config.url,
-        status: response.status,
-        duration: `${duration}ms`,
-      });
+  const location = response.headers.get("Location");
+  if (location) {
+    try {
+      const target = new URL(location, requestUrl);
+      if (target.hostname.endsWith(".cloudflareaccess.com")) return true;
+      if (LOGIN_PATH_PATTERN.test(target.pathname)) return true;
+    } catch {
+      return false;
     }
+  }
 
-    return response;
-  },
-  (error: AxiosError) => {
-    const { response, request, config } = error;
+  const contentType = response.headers.get("Content-Type") ?? "";
+  return contentType.includes("text/html") || /^\s*<(!doctype|html)/i.test(body);
+}
 
-    // Handle different error scenarios with proper logging
-    if (response) {
-      // Server responded with error status
-      handleServerError(response);
-    } else if (request) {
-      // Request was made but no response received
-      handleNetworkError(request, config);
+function buildQueryString(params: QueryParams | undefined): string {
+  if (!params) return "";
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined && item !== null) search.append(`${key}[]`, serializeParam(item));
+      }
     } else {
-      // Something else happened
-      handleUnknownError(error);
+      search.append(key, serializeParam(value));
     }
+  }
+  const query = search.toString();
+  return query ? `?${query}` : "";
+}
 
-    return Promise.reject(error);
-  },
-);
+function serializeParam(value: unknown): string {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
 
-// Helper Functions
+function parseBody(text: string): unknown {
+  if (text === "") return text;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
 
-function handleServerError(response: AxiosResponse): void {
-  const { status, data, config } = response;
+function toRequestError(
+  error: unknown,
+  method: string,
+  url: string,
+  timeout: number,
+): DokployApiError {
+  const name = error instanceof Error ? error.name : undefined;
+  if (name === "TimeoutError" || name === "AbortError") {
+    logger.error("Network error - Request failed", {
+      method,
+      url,
+      timeout,
+      error: "No response received from server",
+    });
+    return new DokployApiError(
+      `timeout of ${timeout}ms exceeded`,
+      { code: "ECONNABORTED", method, url },
+      { cause: error },
+    );
+  }
 
+  if (error instanceof TypeError) {
+    logger.error("Network error - Request failed", {
+      method,
+      url,
+      timeout,
+      error: "No response received from server",
+    });
+    return new DokployApiError(
+      error.message || "Network Error",
+      { code: "ERR_NETWORK", method, url },
+      { cause: error },
+    );
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  logger.error("Unknown error occurred", {
+    error: message,
+    stack: error instanceof Error ? error.stack : undefined,
+  });
+  return new DokployApiError(message, { code: "ERR_NETWORK", method, url }, { cause: error });
+}
+
+function logServerError(error: DokployApiError): void {
+  const data = error.data as { message?: unknown; error?: unknown; errors?: unknown } | null;
   const errorContext = {
-    status,
-    method: config?.method?.toUpperCase(),
-    url: config?.url,
+    status: error.status,
+    method: error.method,
+    url: error.url,
     message: data?.message || data?.error || "Unknown server error",
   };
 
-  switch (status) {
+  switch (error.status) {
     case 401:
       logger.error("Authentication failed - Invalid or expired API key", errorContext);
       break;
@@ -124,42 +269,6 @@ function handleServerError(response: AxiosResponse): void {
       logger.error("Internal server error", errorContext);
       break;
     default:
-      logger.error(`Server error (${status})`, errorContext);
+      logger.error(`Server error (${error.status})`, errorContext);
   }
 }
-
-function handleNetworkError(
-  _request: XMLHttpRequest,
-  config: InternalAxiosRequestConfig | undefined,
-): void {
-  logger.error("Network error - Request failed", {
-    method: config?.method?.toUpperCase(),
-    url: config?.url || "Unknown URL",
-    timeout: config?.timeout || "No timeout set",
-    error: "No response received from server",
-  });
-}
-
-function handleUnknownError(error: AxiosError): void {
-  logger.error("Unknown error occurred", {
-    error: error.message,
-    stack: error.stack,
-  });
-}
-
-// Utility function to update auth token (for MCP context)
-export function setAuthToken(token: string): void {
-  // Update default headers for future requests
-  apiClient.defaults.headers.common["x-api-key"] = token;
-  logger.info("Auth token updated for API client");
-}
-
-// Utility function to clear auth token
-export function clearAuthToken(): void {
-  // Remove authorization header
-  delete apiClient.defaults.headers.common["x-api-key"];
-  logger.info("Auth token cleared from API client");
-}
-
-// Export the configured axios instance
-export default apiClient;

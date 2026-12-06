@@ -38,6 +38,8 @@ export const DEFAULT_REDACTED_FIELDS = [
   "sshPrivateKey",
   "customGitSSHKey",
   "dockerAuth",
+  "api-key",
+  "client-secret",
 ];
 
 const REDACTED_PLACEHOLDER = "[REDACTED]";

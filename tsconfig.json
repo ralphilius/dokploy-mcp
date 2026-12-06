@@ -17,5 +17,5 @@
     "noUncheckedIndexedAccess": true
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "build", "**/*.test.ts", "**/*.spec.ts"]
+  "exclude": ["node_modules", "build", "**/*.test.ts", "**/*.spec.ts", "**/*.testkit.ts"]
 }

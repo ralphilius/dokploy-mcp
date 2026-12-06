@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dokploy-mcp",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  // Served on workers.dev; protect it (and preview URLs) with Cloudflare Access,
+  // see README "Cloudflare Worker".
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "vars": {
+    // Base URL of your Dokploy instance (without /api). Requests can't override it.
+    "DOKPLOY_URL": "https://paas.ralphilius.com"
+    // Optional Cloudflare Access JWT check (set both to enable):
+    // "ACCESS_TEAM_DOMAIN": "<team>.cloudflareaccess.com",
+    // "ACCESS_AUD": "<Access application AUD tag>",
+    // Optional, see README "Environment Variables":
+    // "DOKPLOY_TOOL_PRESET": "deploy",
+    // "DOKPLOY_ENABLED_TAGS": "project,application",
+    // "DOKPLOY_DISABLED_TAGS": "",
+    // "DOKPLOY_TIMEOUT": "30000",
+    // "DOKPLOY_REDACT_ENV": "true",
+    // "DOKPLOY_REDACT_FIELDS": ""
+  }
+  // Optional secrets (never put them here): `wrangler secret put <NAME>`
+  //   MCP_AUTH_TOKEN          extra bearer token clients must send
+  //   DOKPLOY_CUSTOM_HEADERS  JSON object of edge/WAF headers sent to Dokploy, e.g. {"x-edge-key":"..."}
+  // The Dokploy API key is not stored on the Worker: clients send X-Dokploy-Api-Key
+  // with every request (plus CF-Access-Client-Id/Secret for Access on the Worker).
+}
