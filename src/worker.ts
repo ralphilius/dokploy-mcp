@@ -14,8 +14,6 @@ export interface Env {
 
 interface ClientCredentials {
   apiKey: string;
-  accessClientId: string | undefined;
-  accessClientSecret: string | undefined;
 }
 
 const MCP_PATH = "/mcp";
@@ -25,8 +23,6 @@ const MAX_CREDENTIAL_HEADER_LENGTH = 8192;
 const MAX_ACCESS_JWT_LENGTH = 8192;
 
 export const DOKPLOY_API_KEY_HEADER = "X-Dokploy-Api-Key";
-export const CF_ACCESS_CLIENT_ID_HEADER = "CF-Access-Client-Id";
-export const CF_ACCESS_CLIENT_SECRET_HEADER = "CF-Access-Client-Secret";
 
 const logger = createLogger("MCP-Worker");
 const encoder = new TextEncoder();
@@ -130,17 +126,7 @@ function readClientCredentials(request: Request): ClientCredentials | Response {
     );
   }
 
-  const accessClientId = readCredentialHeader(request, CF_ACCESS_CLIENT_ID_HEADER);
-  const accessClientSecret = readCredentialHeader(request, CF_ACCESS_CLIENT_SECRET_HEADER);
-  if ((accessClientId === undefined) !== (accessClientSecret === undefined)) {
-    return jsonrpcError(
-      400,
-      -32602,
-      `Send both ${CF_ACCESS_CLIENT_ID_HEADER} and ${CF_ACCESS_CLIENT_SECRET_HEADER}, or neither`,
-    );
-  }
-
-  return { apiKey, accessClientId, accessClientSecret };
+  return { apiKey };
 }
 
 function buildRequestEnv(env: Env, credentials: ClientCredentials): Record<string, unknown> {
@@ -148,8 +134,6 @@ function buildRequestEnv(env: Env, credentials: ClientCredentials): Record<strin
     ...env,
     MCP_AUTH_TOKEN: undefined,
     DOKPLOY_API_KEY: credentials.apiKey,
-    CF_ACCESS_CLIENT_ID: credentials.accessClientId,
-    CF_ACCESS_CLIENT_SECRET: credentials.accessClientSecret,
   };
 }
 

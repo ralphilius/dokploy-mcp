@@ -23,7 +23,7 @@
   }
   // Optional secrets (never put them here): `wrangler secret put <NAME>`
   //   MCP_AUTH_TOKEN          extra bearer token clients must send
-  //   DOKPLOY_CUSTOM_HEADERS  JSON object of extra headers sent to Dokploy
-  // Dokploy and Access credentials are not stored on the Worker: clients send
-  // X-Dokploy-Api-Key and CF-Access-Client-Id/Secret with every request.
+  //   DOKPLOY_CUSTOM_HEADERS  JSON object of edge/WAF headers sent to Dokploy, e.g. {"x-edge-key":"..."}
+  // The Dokploy API key is not stored on the Worker: clients send X-Dokploy-Api-Key
+  // with every request (plus CF-Access-Client-Id/Secret for Access on the Worker).
 }

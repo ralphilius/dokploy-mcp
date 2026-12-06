@@ -21,10 +21,10 @@ export type ApiErrorCode =
   | "ERR_BAD_RESPONSE"
   | "ERR_NETWORK"
   | "ECONNABORTED"
-  | "ERR_ACCESS_DENIED";
+  | "ERR_UPSTREAM_REJECTED";
 
-export const CLOUDFLARE_ACCESS_REJECTED_MESSAGE =
-  "Cloudflare Access rejected the request: check the service token and the Service Auth policy";
+export const UPSTREAM_REJECTED_MESSAGE =
+  "Dokploy's host returned a login, block or redirect page instead of an API response: check DOKPLOY_URL and the edge headers in DOKPLOY_CUSTOM_HEADERS";
 
 export class DokployApiError extends Error {
   readonly code: ApiErrorCode;
@@ -94,14 +94,14 @@ export function createApiClient(config: Config, fetchImpl?: FetchLike): ApiClien
       throw toRequestError(error, method, path, config.timeout);
     }
 
-    if (isAccessRejection(response, text, url)) {
-      const error = new DokployApiError(CLOUDFLARE_ACCESS_REJECTED_MESSAGE, {
-        code: "ERR_ACCESS_DENIED",
+    if (isUpstreamRejection(response, text, url)) {
+      const error = new DokployApiError(UPSTREAM_REJECTED_MESSAGE, {
+        code: "ERR_UPSTREAM_REJECTED",
         method,
         url: path,
         status: response.status,
       });
-      logger.error("Cloudflare Access rejected the request", {
+      logger.error("Upstream returned a login, block or redirect page", {
         method,
         url: path,
         status: response.status,
@@ -144,11 +144,11 @@ export function createApiClient(config: Config, fetchImpl?: FetchLike): ApiClien
   };
 }
 
-const ACCESS_STATUSES = new Set([301, 302, 303, 307, 308, 401, 403]);
 const LOGIN_PATH_PATTERN = /\/cdn-cgi\/access\/|\/(login|signin|sign-in)\b/i;
 
-function isAccessRejection(response: Response, body: string, requestUrl: string): boolean {
-  if (!ACCESS_STATUSES.has(response.status)) return false;
+function isUpstreamRejection(response: Response, body: string, requestUrl: string): boolean {
+  if (response.status >= 300 && response.status < 400) return true;
+  if (response.status !== 401 && response.status !== 403) return false;
 
   const location = response.headers.get("Location");
   if (location) {
@@ -162,10 +162,7 @@ function isAccessRejection(response: Response, body: string, requestUrl: string)
   }
 
   const contentType = response.headers.get("Content-Type") ?? "";
-  return (
-    contentType.includes("text/html") &&
-    /cloudflareaccess\.com|cloudflare access|\/cdn-cgi\/access\//i.test(body)
-  );
+  return contentType.includes("text/html") || /^\s*<(!doctype|html)/i.test(body);
 }
 
 function buildQueryString(params: QueryParams | undefined): string {

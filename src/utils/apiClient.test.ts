@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  CLOUDFLARE_ACCESS_REJECTED_MESSAGE,
   createApiClient,
   DokployApiError,
   type FetchLike,
+  UPSTREAM_REJECTED_MESSAGE,
 } from "./apiClient.js";
 import { loadConfig } from "./clientConfig.js";
 
@@ -146,6 +146,18 @@ describe("createApiClient", () => {
       () => new Response(null, { status: 302, headers: { Location: "/login?next=/api" } }),
     ],
     [
+      "any other redirect",
+      () => new Response(null, { status: 301, headers: { Location: "https://example.com/" } }),
+    ],
+    [
+      "a 403 WAF block page",
+      () =>
+        new Response("<!DOCTYPE html><title>Attention Required! | Cloudflare</title>", {
+          status: 403,
+          headers: { "Content-Type": "text/html; charset=UTF-8" },
+        }),
+    ],
+    [
       "a 403 Access HTML page",
       () =>
         new Response("<html><title>Forbidden</title>Cloudflare Access</html>", {
@@ -153,7 +165,7 @@ describe("createApiClient", () => {
           headers: { "Content-Type": "text/html; charset=utf-8" },
         }),
     ],
-  ])("turns %s into a Cloudflare Access error", async (_label, response) => {
+  ])("turns %s into an upstream rejection error", async (_label, response) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const client = createApiClient(config, mockFetch(response));
 
@@ -161,8 +173,8 @@ describe("createApiClient", () => {
 
     expect(error).toBeInstanceOf(DokployApiError);
     expect(error).toMatchObject({
-      message: CLOUDFLARE_ACCESS_REJECTED_MESSAGE,
-      code: "ERR_ACCESS_DENIED",
+      message: UPSTREAM_REJECTED_MESSAGE,
+      code: "ERR_UPSTREAM_REJECTED",
       data: undefined,
     });
   });

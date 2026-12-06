@@ -10,8 +10,8 @@ const API_KEY = "client-dokploy-key";
 const ACCESS_ID = "client-access-id.access";
 const ACCESS_SECRET = "client-access-secret";
 const BASE_URL = "https://mcp.example.workers.dev";
-const ACCESS_REJECTED =
-  "Cloudflare Access rejected the request: check the service token and the Service Auth policy";
+const UPSTREAM_REJECTED =
+  "Dokploy's host returned a login, block or redirect page instead of an API response: check DOKPLOY_URL and the edge headers in DOKPLOY_CUSTOM_HEADERS";
 
 const baseEnv: Env = {
   DOKPLOY_URL: "https://dokploy.example.com",
@@ -215,15 +215,6 @@ describe("worker auth with MCP_AUTH_TOKEN unset", () => {
       "cf-access-client-id",
     );
   });
-
-  it("rejects only one of the two Access headers", async () => {
-    const response = await worker.fetch(
-      mcpRequest(listToolsBody, { "X-Dokploy-Api-Key": API_KEY, "CF-Access-Client-Id": ACCESS_ID }),
-      openEnv,
-    );
-    expect(response.status).toBe(400);
-    expect(await errorMessage(response)).toMatch(/CF-Access-Client-Secret/);
-  });
 });
 
 describe("worker Cloudflare Access JWT check", () => {
@@ -313,12 +304,13 @@ describe("worker MCP handler", () => {
     expect(result.isError).toBeFalsy();
   });
 
-  it("forwards the client's credentials to DOKPLOY_URL only and redacts secrets", async () => {
+  it("forwards only the API key and edge headers to DOKPLOY_URL and redacts secrets", async () => {
+    const EDGE_KEY = "edge-key-secret-value";
     dokployFetch.mockResolvedValue(
       Response.json({ projectId: "p1", name: "demo", env: "SECRET=1", databasePassword: "pw" }),
     );
     const client = await connectClient(
-      { ...baseEnv, DOKPLOY_CUSTOM_HEADERS: JSON.stringify({ "X-Extra": "1" }) },
+      { ...baseEnv, DOKPLOY_CUSTOM_HEADERS: JSON.stringify({ "x-edge-key": EDGE_KEY }) },
       {
         ...authHeaders,
         "CF-Access-Client-Id": ACCESS_ID,
@@ -341,9 +333,7 @@ describe("worker MCP handler", () => {
     expect(init?.headers).toEqual({
       "Content-Type": "application/json",
       Accept: "application/json",
-      "X-Extra": "1",
-      "CF-Access-Client-Id": ACCESS_ID,
-      "CF-Access-Client-Secret": ACCESS_SECRET,
+      "x-edge-key": EDGE_KEY,
       "x-api-key": API_KEY,
     });
 
@@ -355,10 +345,9 @@ describe("worker MCP handler", () => {
     });
 
     const logged = consoleError.mock.calls.map((args) => args.join(" ")).join("\n");
-    expect(logged).not.toContain(API_KEY);
-    expect(logged).not.toContain(ACCESS_ID);
-    expect(logged).not.toContain(ACCESS_SECRET);
-    expect(logged).not.toContain(AUTH_TOKEN);
+    for (const secret of [API_KEY, ACCESS_ID, ACCESS_SECRET, AUTH_TOKEN, EDGE_KEY]) {
+      expect(logged).not.toContain(secret);
+    }
   });
 
   it("does not keep one request's credentials for the next request", async () => {
@@ -376,7 +365,7 @@ describe("worker MCP handler", () => {
     expect(keys).toEqual(["first-key", "second-key"]);
   });
 
-  it("reports Cloudflare Access rejections clearly instead of passing on HTML", async () => {
+  it("reports login, block and redirect pages clearly instead of passing on HTML", async () => {
     for (const response of [
       () =>
         new Response(null, {
@@ -384,23 +373,19 @@ describe("worker MCP handler", () => {
           headers: { Location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/paas" },
         }),
       () =>
-        new Response("<html>Forbidden - Cloudflare Access</html>", {
+        new Response("<!DOCTYPE html><title>Attention Required! | Cloudflare</title>", {
           status: 403,
           headers: { "Content-Type": "text/html" },
         }),
     ]) {
       dokployFetch.mockImplementation(async () => response());
-      const client = await connectClient(baseEnv, {
-        ...authHeaders,
-        "CF-Access-Client-Id": ACCESS_ID,
-        "CF-Access-Client-Secret": "wrong-secret",
-      });
+      const client = await connectClient(baseEnv);
 
       const result = await client.callTool({ name: "project-all", arguments: {} });
       await client.close();
 
       expect(result.isError).toBe(true);
-      expect(textContent(result)).toEqual({ success: false, error: ACCESS_REJECTED });
+      expect(textContent(result)).toEqual({ success: false, error: UPSTREAM_REJECTED });
     }
   });
 

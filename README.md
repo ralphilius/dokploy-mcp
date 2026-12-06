@@ -370,15 +370,15 @@ MCP_TRANSPORT=http npx -y @dokploy/mcp
 
 `src/worker.ts` runs the same tools as a Cloudflare Worker, so remote MCP clients can reach Dokploy without a local Node process. The Worker serves MCP Streamable HTTP at `/mcp` in stateless mode: every POST builds a fresh server and transport, responses are plain JSON, and there are no sessions, so `GET`/`DELETE /mcp` return `405` and the legacy SSE endpoints are not available. `GET /` and `GET /health` return a bare `ok`.
 
-**Credentials come from the client.** The Worker stores no Dokploy or Access credentials. Each request to `/mcp` carries them as headers, and the Worker forwards them to Dokploy for that request only, without caching or logging them:
+**The Dokploy API key comes from the client.** The Worker stores no Dokploy API key. Each request to `/mcp` carries it, and the Worker sends it to Dokploy for that request only, without caching or logging it. No other request header is forwarded to Dokploy.
 
-| Request header | Required | Sent to Dokploy as |
-|----------------|----------|--------------------|
-| `X-Dokploy-Api-Key` | yes (`401` when missing) | `x-api-key` |
-| `CF-Access-Client-Id` + `CF-Access-Client-Secret` | optional, both or neither | the same two headers |
-| `Authorization: Bearer <MCP_AUTH_TOKEN>` | only when the `MCP_AUTH_TOKEN` secret is set | not forwarded |
+| Request header | Required | Purpose |
+|----------------|----------|---------|
+| `X-Dokploy-Api-Key` | yes (`401` when missing) | Sent to Dokploy as `x-api-key` |
+| `CF-Access-Client-Id` + `CF-Access-Client-Secret` | when the Worker is behind Cloudflare Access | Service token checked by Access in front of the Worker; not forwarded to Dokploy |
+| `Authorization: Bearer <MCP_AUTH_TOKEN>` | only when the `MCP_AUTH_TOKEN` secret is set | Extra Worker check; not forwarded |
 
-The Dokploy URL comes only from the `DOKPLOY_URL` var, never from the request, so the Worker can't be used as a proxy to other hosts. Requests to Dokploy don't follow redirects: when Cloudflare Access in front of Dokploy answers with its login redirect or a 401/403 page, the tool returns `Cloudflare Access rejected the request: check the service token and the Service Auth policy` instead of HTML.
+The Dokploy URL comes only from the `DOKPLOY_URL` var, never from the request, so the Worker can't be used as a proxy to other hosts. Requests to Dokploy don't follow redirects: when the Dokploy host answers with a redirect, a login page, or an HTML 401/403 block page (for example from a WAF rule), the tool returns `Dokploy's host returned a login, block or redirect page instead of an API response: check DOKPLOY_URL and the edge headers in DOKPLOY_CUSTOM_HEADERS` instead of HTML.
 
 **Worker configuration:**
 
@@ -387,9 +387,9 @@ The Dokploy URL comes only from the `DOKPLOY_URL` var, never from the request, s
 | `DOKPLOY_URL` | var (`wrangler.jsonc`) | Your Dokploy base URL |
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | vars (optional, set both) | Verify the `Cf-Access-Jwt-Assertion` header (RS256, keys from `https://<team>/cdn-cgi/access/certs`, audience and expiry checked); missing or invalid tokens get `403` |
 | `MCP_AUTH_TOKEN` | secret (optional) | Extra bearer token required on `/mcp`, compared in constant time |
-| `DOKPLOY_CUSTOM_HEADERS` | secret (optional) | JSON object of extra headers sent to Dokploy; use a secret, not a var, whenever it carries credentials |
+| `DOKPLOY_CUSTOM_HEADERS` | secret (optional) | JSON object of extra headers sent to Dokploy on every request, such as an edge or WAF key the Dokploy host requires (`{"x-edge-key":"..."}`). Set it as a secret, not a var, whenever it carries credentials; its values are never logged |
 
-The toolset and client options from [Environment Variables](#environment-variables) (`DOKPLOY_TOOL_PRESET`, `DOKPLOY_ENABLED_TAGS`, `DOKPLOY_DISABLED_TAGS`, `DOKPLOY_TIMEOUT`, `DOKPLOY_REDACT_ENV`, `DOKPLOY_REDACT_FIELDS`) work as Worker vars. `DOKPLOY_API_KEY` and `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` are read only by the Node stdio/HTTP modes; the Worker ignores them.
+The toolset and client options from [Environment Variables](#environment-variables) (`DOKPLOY_TOOL_PRESET`, `DOKPLOY_ENABLED_TAGS`, `DOKPLOY_DISABLED_TAGS`, `DOKPLOY_TIMEOUT`, `DOKPLOY_REDACT_ENV`, `DOKPLOY_REDACT_FIELDS`) work as Worker vars. `DOKPLOY_API_KEY` is read only by the Node stdio/HTTP modes; the Worker ignores it.
 
 **Deploy:**
 
@@ -398,20 +398,21 @@ pnpm install
 npx wrangler login
 pnpm worker:check    # wrangler deploy --dry-run --outdir dist-worker
 pnpm worker:deploy   # wrangler deploy
-# optional extra bearer token (wrangler prompts for the value):
+# edge/WAF headers the Dokploy host needs, as JSON, e.g. {"x-edge-key":"..."} (wrangler prompts for the value):
+npx wrangler secret put DOKPLOY_CUSTOM_HEADERS
+# optional extra bearer token:
 npx wrangler secret put MCP_AUTH_TOKEN
 ```
 
 The server URL is `https://dokploy-mcp.<your-subdomain>.workers.dev/mcp`.
 
-**Protect the Worker and Dokploy with Cloudflare Access** (one service token for both):
+**Protect the Worker with Cloudflare Access:**
 
 1. In Cloudflare Zero Trust, go to **Access → Service credentials → Service Tokens** and create a token. Copy the Client ID and Client Secret (the secret is shown once).
 2. In the Worker's **Settings → Domains & Routes**, enable **Cloudflare Access** for both the `workers.dev` route and **Preview URLs**. This creates an Access application for the Worker's hostnames.
 3. Edit that Access application and add a policy with action **Service Auth** that includes the service token. Optionally copy its **Application Audience (AUD) tag** into `ACCESS_AUD` and your team domain (`<team>.cloudflareaccess.com`) into `ACCESS_TEAM_DOMAIN`, so the Worker also verifies the Access JWT itself.
-4. Open the Access application that protects your Dokploy host and add a **Service Auth** policy with the same service token. Keep the existing Allow policies for people.
 
-With that, the same `CF-Access-Client-Id`/`CF-Access-Client-Secret` headers get the request through Access on the Worker, and the Worker forwards them so they also pass Access on Dokploy.
+MCP clients then send the token as `CF-Access-Client-Id`/`CF-Access-Client-Secret`. If the Dokploy host itself is protected (for example a WAF rule that only lets `/api/` through with an edge header), put that header in the `DOKPLOY_CUSTOM_HEADERS` secret; Worker subrequests come from Cloudflare's network, so IP- or country-based rules must allow them through that header.
 
 The full toolset fits in the Workers Free bundle limit (about 1.1 MiB, 166 KiB gzipped). The first `tools/list` in a fresh isolate converts every tool schema to JSON Schema, which can go past the 10 ms CPU limit of Workers Free; `DOKPLOY_TOOL_PRESET` or `DOKPLOY_ENABLED_TAGS` keeps that small.
 
